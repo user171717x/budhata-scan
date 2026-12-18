@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="theme-color" content="#1e293b">
+  <title>БудХата — Сканер штрихкодов</title>
+  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --ok: #16a34a;
+      --err: #dc2626;
+      --accent: #3b82f6;
+      --border: #334155;
+    }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin: 0; padding: 12px; background: var(--bg); color: var(--text); }
+    h1 { font-size: 18px; margin: 0 0 10px; display: flex; justify-content: space-between; align-items: center; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 12px; margin-bottom: 12px; }
+    #reader { width: 100%; border-radius: 8px; overflow: hidden; background: #000; }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+    button, .btn-file {
+      flex: 1; min-width: 110px; padding: 10px 12px; border: none; border-radius: 8px;
+      font-size: 14px; font-weight: 600; cursor: pointer; text-align: center;
+      background: var(--accent); color: #fff;
+    }
+    button.sec { background: #334155; }
+    button.danger { background: #991b1b; }
+    button.ok { background: var(--ok); }
+    input[type="file"] { display: none; }
+    input[type="text"] {
+      flex: 2; padding: 10px; border-radius: 8px; border: 1px solid var(--border);
+      background: #0f172a; color: var(--text); font-size: 15px;
+    }
+    #status {
+      padding: 12px; border-radius: 8px; font-weight: 600; text-align: center;
+      margin-top: 10px; display: none; font-size: 15px;
+    }
+    #status.ok { display: block; background: rgba(22, 163, 74, 0.25); border: 1px solid var(--ok); color: #86efac; }
+    #status.err { display: block; background: rgba(220, 38, 38, 0.25); border: 1px solid var(--err); color: #fca5a5; }
+    .stats { display: flex; justify-content: space-between; font-size: 13px; color: var(--muted); margin-bottom: 8px; }
+    .list { max-height: 360px; overflow-y: auto; }
+    .item {
+      display: flex; justify-content: space-between; align-items: center;
+      padding: 8px 6px; border-bottom: 1px solid var(--border); font-size: 14px;
+    }
+    .item.done { background: rgba(22, 163, 74, 0.12); }
+    .item .code { font-family: monospace; font-weight: 600; }
+    .item .name { font-size: 12px; color: var(--muted); }
+    .badge { padding: 3px 8px; border-radius: 99px; font-size: 12px; font-weight: 700; background: #334155; }
+    .item.done .badge { background: var(--ok); color: #fff; }
+  </style>
+</head>
+<body>
+
+  <h1>
+    <span>Сканер БудХата</span>
+    <span id="counterBadge" class="badge">0 / 0</span>
+  </h1>
+
+  <div class="card">
+    <div id="reader"></div>
+    <div class="row">
+      <button id="btnStart" onclick="startScanner()">Запустить камеру</button>
+      <button id="btnStop" class="sec" onclick="stopScanner()" style="display:none;">Стоп</button>
+    </div>
+    <div class="row">
+      <input type="text" id="manualCode" placeholder="Ввести штрихкод вручную..." onkeydown="if(event.key==='Enter') handleManual()">
+      <button class="sec" style="flex:0 0 80px; min-width:80px;" onclick="handleManual()">ОК</button>
+    </div>
+    <div id="status"></div>
+  </div>
+
+  <div class="card">
+    <div class="row" style="margin-top:0;">
+      <label class="btn-file">
+        Загрузить CSV/TXT
+        <input type="file" id="fileInput" accept=".csv,.txt">
+      </label>
+      <button class="ok" onclick="exportCSV()">Скачать CSV</button>
+      <button class="danger" onclick="clearAll()">Сброс</button>
+    </div>
+    <div class="stats" style="margin-top:10px;">
+      <span id="statFound">Найдено: 0</span>
+      <span id="statExtra">Не в списке: 0</span>
+    </div>
+    <div id="listContainer" class="list"></div>
+  </div>
+
+  <div class="card" id="extraCard" style="display:none;">
+    <div style="font-size:14px; font-weight:600; margin-bottom:6px; color:#fca5a5;">Не найдены в списке:</div>
+    <div id="extraContainer" class="list" style="max-height:160px;"></div>
+  </div>
+
+<script>
+  const STORAGE_KEY = 'budkhata_scan_v1';
+  let items = {};       // barcode -> { code, name, count }
+  let extraItems = {};  // barcode -> { code, count }
+  let html5QrCode = null;
+  let lastScan = { code: '', time: 0 };
+
+  function loadState() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (raw) {
+        const data = JSON.parse(raw);
+        items = data.items || {};
+        extraItems = data.extraItems || {};
+      }
+    } catch (e) {}
+    render();
+  }
+
+  function saveState() {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ items, extraItems }));
+  }
+
+  function beep(ok) {
+    try {
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.frequency.value = ok ? 920 : 240;
+      osc.type = ok ? 'sine' : 'square';
+      gain.gain.value = 0.15;
+      osc.start();
+      osc.stop(ctx.currentTime + (ok ? 0.12 : 0.3));
+    } catch (e) {}
+    if (navigator.vibrate) {
+      navigator.vibrate(ok ? 80 : [150, 80, 150]);
+    }
+  }
+
+  function showStatus(msg, ok) {
+    const el = document.getElementById('status');
+    el.textContent = msg;
+    el.className = ok ? 'ok' : 'err';
+  }
+
+  function processCode(rawCode) {
+    const code = String(rawCode).trim();
+    if (!code) return;
+
+    const now = Date.now();
+    if (lastScan.code === code && (now - lastScan.time) < 1500) return;
+    lastScan = { code, time: now };
+
+    if (items[code]) {
+      items[code].count += 1;
+      beep(true);
+      showStatus(`OK: ${code} ${items[code].name ? '— ' + items[code].name : ''} (×${items[code].count})`, true);
+    } else {
+      if (!extraItems[code]) extraItems[code] = { code, count: 0 };
+      extraItems[code].count += 1;
+      beep(false);
+      showStatus(`НЕТ В СПИСКЕ: ${code} (×${extraItems[code].count})`, false);
+    }
+    saveState();
+    render();
+  }
+
+  function handleManual() {
+    const input = document.getElementById('manualCode');
+    processCode(input.value);
+    input.value = '';
+    input.focus();
+  }
+
+  function startScanner() {
+    if (!html5QrCode) html5QrCode = new Html5Qrcode('reader');
+    document.getElementById('btnStart').style.display = 'none';
+    document.getElementById('btnStop').style.display = 'block';
+
+    html5QrCode.start(
+      { facingMode: 'environment' },
+      { fps: 10, qrbox: { width: 260, height: 140 } },
+      (decodedText) => processCode(decodedText),
+      () => {}
+    ).catch(err => {
+      showStatus('Ошибка камеры: ' + err, false);
+      document.getElementById('btnStart').style.display = 'block';
+      document.getElementById('btnStop').style.display = 'none';
+    });
+  }
+
+  function stopScanner() {
+    if (html5QrCode && html5QrCode.isScanning) {
+      html5QrCode.stop().then(() => {
+        document.getElementById('btnStart').style.display = 'block';
+        document.getElementById('btnStop').style.display = 'none';
+      });
+    }
+  }
+
+  document.getElementById('fileInput').addEventListener('change', (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      const text = ev.target.result;
+      const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+      const newItems = {};
+      lines.forEach((line, idx) => {
+        const parts = line.split(/[;\t,]/);
+        const code = parts[0].replace(/^["']|["']$/g, '').trim();
+        const name = (parts[1] || '').replace(/^["']|["']$/g, '').trim();
+        if (!code) return;
+        // Пропускаем заголовок, если первая строка — текст вроде BARCODE
+        if (idx === 0 && /^(barcode|штрихкод|код)/i.test(code)) return;
+        newItems[code] = { code, name, count: 0 };
+      });
+      items = newItems;
+      extraItems = {};
+      saveState();
+      render();
+      showStatus(`Загружено позиций: ${Object.keys(items).length}`, true);
+    };
+    reader.readAsText(file, 'utf-8');
+    e.target.value = '';
+  });
+
+  function exportCSV() {
+    let csv = 'BARCODE;NAME;STATUS;SCAN_COUNT\n';
+    Object.values(items).forEach(it => {
+      const status = it.count > 0 ? 'OK' : 'MISSING';
+      csv += `${it.code};${it.name.replace(/;/g, ' ')};${status};${it.count}\n`;
+    });
+    Object.values(extraItems).forEach(ex => {
+      csv += `${ex.code};;NOT_IN_LIST;${ex.count}\n`;
+    });
+    const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `scan_result_${new Date().toISOString().slice(0,10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  function clearAll() {
+    if (!confirm('Очистить весь список и отметки?')) return;
+    items = {};
+    extraItems = {};
+    localStorage.removeItem(STORAGE_KEY);
+    document.getElementById('status').style.display = 'none';
+    render();
+  }
+
+  function render() {
+    const arr = Object.values(items);
+    const doneCount = arr.filter(i => i.count > 0).length;
+    const extraArr = Object.values(extraItems);
+
+    document.getElementById('counterBadge').textContent = `${doneCount} / ${arr.length}`;
+    document.getElementById('statFound').textContent = `Найдено: ${doneCount} из ${arr.length}`;
+    document.getElementById('statExtra').textContent = `Не в списке: ${extraArr.length}`;
+
+    const listEl = document.getElementById('listContainer');
+    if (arr.length === 0) {
+      listEl.innerHTML = '<div style="color:#94a3b8;font-size:13px;padding:12px 0;text-align:center;">Загрузи .csv или .txt со штрихкодами</div>';
+    } else {
+      // Неотсканированные сверху, отсканированные снизу
+      arr.sort((a, b) => (a.count > 0) - (b.count > 0));
+      listEl.innerHTML = arr.map(it => `
+        <div class="item ${it.count > 0 ? 'done' : ''}">
+          <div>
+            <div class="code">${it.code}</div>
+            ${it.name ? `<div class="name">${it.name}</div>` : ''}
+          </div>
+          <span class="badge">${it.count > 0 ? '✓ ' + it.count : '—'}</span>
+        </div>
+      `).join('');
+    }
+
+    const extraCard = document.getElementById('extraCard');
+    const extraEl = document.getElementById('extraContainer');
+    if (extraArr.length > 0) {
+      extraCard.style.display = 'block';
+      extraEl.innerHTML = extraArr.map(ex => `
+        <div class="item">
+          <div class="code">${ex.code}</div>
+          <span class="badge" style="background:#dc2626;color:#fff;">×${ex.count}</span>
+        </div>
+      `).join('');
+    } else {
+      extraCard.style.display = 'none';
+    }
+  }
+
+  loadState();
+</script>
+</body>
+</html>
