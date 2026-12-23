@@ -165,7 +165,9 @@
   </div>
 
 <script>
-  const STORAGE_KEY = 'budkhata_receive_v2';
+  const STORAGE_KEY = 'budkhata_receive_v3';
+  let metaRows = [];    // строки шапки до заголовков (DOC_DATE, SUPPLIER_CODE и т.д.)
+  let headerRow = [];   // исходные заголовки колонок
   let rows = [];
   let extraItems = {};
   let fileName = 'NEW_GOODS_scanned.xlsx';
@@ -179,6 +181,8 @@
       const raw = localStorage.getItem(STORAGE_KEY);
       if (raw) {
         const data = JSON.parse(raw);
+        metaRows = data.metaRows || [];
+        headerRow = data.headerRow || [];
         rows = data.rows || [];
         extraItems = data.extraItems || {};
         fileName = data.fileName || 'NEW_GOODS_scanned.xlsx';
@@ -189,7 +193,7 @@
 
   function saveState() {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify({ rows, extraItems, fileName }));
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({ metaRows, headerRow, rows, extraItems, fileName }));
     } catch (e) {
       showStatus('Внимание: не хватило места в памяти браузера', 'err');
     }
@@ -375,19 +379,42 @@
       const data = new Uint8Array(ev.target.result);
       const wb = XLSX.read(data, { type: 'array' });
       const sheet = wb.Sheets[wb.SheetNames[0]];
-      const json = XLSX.utils.sheet_to_json(sheet, { defval: '' });
-      if (!json.length) {
+      const aoa = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' });
+
+      if (!aoa.length) {
         showStatus('Файл пустой', 'err');
         return;
       }
-      rows = json.map(raw => {
+
+      // Автопоиск строки заголовков (пропускаем шапку DOC_DATE / SUPPLIER_CODE и т.д.)
+      let hIdx = aoa.findIndex(r => {
+        const up = r.map(c => String(c).trim().toUpperCase());
+        return up.includes('SKU') || up.includes('BARCODE') || up.includes('ITEM_NAME');
+      });
+      if (hIdx === -1) hIdx = 0;
+
+      metaRows = aoa.slice(0, hIdx);
+      headerRow = aoa[hIdx].map(c => String(c).trim());
+
+      const parsedRows = [];
+      for (let i = hIdx + 1; i < aoa.length; i++) {
+        const arr = aoa[i];
+        // Пропускаем полностью пустые строки
+        if (!arr || arr.every(c => String(c).trim() === '')) continue;
+
+        const raw = {};
+        headerRow.forEach((col, colIdx) => {
+          if (col) raw[col] = arr[colIdx] !== undefined ? arr[colIdx] : '';
+        });
+
         const barcode = String(pickVal(raw, ['BARCODE', 'Штрихкод', 'EAN'])).trim();
         const sku = String(pickVal(raw, ['SKU', 'Артикул', 'CODE'])).trim();
-        const name = String(pickVal(raw, ['NAME', 'Наименование', 'PRODUCT_NAME', 'Товар'])).trim();
+        const name = String(pickVal(raw, ['ITEM_NAME', 'NAME', 'Наименование', 'PRODUCT_NAME', 'Товар'])).trim();
         const plan = toNum(pickVal(raw, ['QTY', 'QUANTITY', 'Количество', 'PLAN_QTY']));
         const fact = toNum(pickVal(raw, ['FACT_QTY', 'RECEIVED_QTY']));
         const priceObj = getRetailPrice(raw);
-        return {
+
+        parsedRows.push({
           raw,
           barcode,
           sku,
@@ -396,12 +423,14 @@
           fact,
           price: priceObj.val,
           priceSrc: priceObj.src
-        };
-      });
+        });
+      }
+
+      rows = parsedRows;
       extraItems = {};
       saveState();
       render();
-      showStatus(`Загружено строк: ${rows.length}`, 'ok');
+      showStatus(`Загружено позиций: ${rows.length} (заголовок в стр. ${hIdx + 1})`, 'ok');
     };
     reader.readAsArrayBuffer(file);
     e.target.value = '';
@@ -419,14 +448,22 @@
       showStatus('Нечего выгружать', 'err');
       return;
     }
-    const outRows = rows.map(r => {
+
+    // Формируем итоговые заголовки, сохраняя исходный порядок + FACT_QTY и SCAN_STATUS в конце
+    const outHeaders = headerRow.filter(Boolean);
+    if (!outHeaders.includes('FACT_QTY')) outHeaders.push('FACT_QTY');
+    if (!outHeaders.includes('SCAN_STATUS')) outHeaders.push('SCAN_STATUS');
+
+    const outAoa = [...metaRows, outHeaders];
+    rows.forEach(r => {
       const obj = { ...r.raw };
       obj['FACT_QTY'] = r.fact;
       obj['SCAN_STATUS'] = getRowStatus(r);
-      return obj;
+      outAoa.push(outHeaders.map(h => obj[h] !== undefined ? obj[h] : ''));
     });
+
     const wb = XLSX.utils.book_new();
-    const ws = XLSX.utils.json_to_sheet(outRows);
+    const ws = XLSX.utils.aoa_to_sheet(outAoa);
     XLSX.utils.book_append_sheet(wb, ws, 'NEW_GOODS');
 
     const extraArr = Object.values(extraItems);
@@ -442,6 +479,8 @@
 
   function clearAll() {
     if (!confirm('Очистить текущий список приёмки и память?')) return;
+    metaRows = [];
+    headerRow = [];
     rows = [];
     extraItems = {};
     localStorage.removeItem(STORAGE_KEY);
