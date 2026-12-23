@@ -3,9 +3,10 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <meta name="theme-color" content="#1e293b">
-  <title>БудХата — Сканер штрихкодов</title>
+  <meta name="theme-color" content="#0f172a">
+  <title>БудХата — Приёмка товара</title>
   <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
   <style>
     :root {
       --bg: #0f172a;
@@ -13,64 +14,118 @@
       --text: #f8fafc;
       --muted: #94a3b8;
       --ok: #16a34a;
+      --warn: #eab308;
       --err: #dc2626;
+      --over: #f97316;
       --accent: #3b82f6;
       --border: #334155;
     }
     * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
-    body { margin: 0; padding: 12px; background: var(--bg); color: var(--text); }
-    h1 { font-size: 18px; margin: 0 0 10px; display: flex; justify-content: space-between; align-items: center; }
-    .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 12px; margin-bottom: 12px; }
-    #reader { width: 100%; border-radius: 8px; overflow: hidden; background: #000; }
-    .row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+    body { margin: 0; padding: 10px; background: var(--bg); color: var(--text); }
+    h1 { font-size: 17px; margin: 0 0 8px; display: flex; justify-content: space-between; align-items: center; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 10px; margin-bottom: 10px; }
+
+    /* Компактное окно камеры */
+    #reader {
+      width: 100%;
+      max-height: 150px;
+      border-radius: 8px;
+      overflow: hidden;
+      background: #000;
+      position: relative;
+    }
+    #reader video {
+      width: 100% !important;
+      height: 150px !important;
+      object-fit: cover;
+    }
+
+    .row { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
     button, .btn-file {
-      flex: 1; min-width: 110px; padding: 10px 12px; border: none; border-radius: 8px;
-      font-size: 14px; font-weight: 600; cursor: pointer; text-align: center;
+      flex: 1; min-width: 80px; padding: 9px 8px; border: none; border-radius: 8px;
+      font-size: 13px; font-weight: 600; cursor: pointer; text-align: center;
       background: var(--accent); color: #fff;
     }
     button.sec { background: #334155; }
     button.danger { background: #991b1b; }
     button.ok { background: var(--ok); }
+    button.torch-on { background: var(--warn); color: #000; }
     input[type="file"] { display: none; }
     input[type="text"] {
-      flex: 2; padding: 10px; border-radius: 8px; border: 1px solid var(--border);
-      background: #0f172a; color: var(--text); font-size: 15px;
+      flex: 2; padding: 9px 10px; border-radius: 8px; border: 1px solid var(--border);
+      background: #0f172a; color: var(--text); font-size: 14px; width: 100%;
     }
     #status {
-      padding: 12px; border-radius: 8px; font-weight: 600; text-align: center;
-      margin-top: 10px; display: none; font-size: 15px;
+      padding: 9px 10px; border-radius: 8px; font-weight: 600; text-align: center;
+      margin-top: 8px; display: none; font-size: 13px;
     }
     #status.ok { display: block; background: rgba(22, 163, 74, 0.25); border: 1px solid var(--ok); color: #86efac; }
+    #status.warn { display: block; background: rgba(234, 179, 8, 0.2); border: 1px solid var(--warn); color: #fde047; }
+    #status.over { display: block; background: rgba(249, 115, 22, 0.25); border: 1px solid var(--over); color: #fdba74; }
     #status.err { display: block; background: rgba(220, 38, 38, 0.25); border: 1px solid var(--err); color: #fca5a5; }
-    .stats { display: flex; justify-content: space-between; font-size: 13px; color: var(--muted); margin-bottom: 8px; }
-    .list { max-height: 360px; overflow-y: auto; }
-    .item {
-      display: flex; justify-content: space-between; align-items: center;
-      padding: 8px 6px; border-bottom: 1px solid var(--border); font-size: 14px;
+
+    /* Фильтры */
+    .filters { display: flex; gap: 6px; margin-top: 8px; }
+    .filter-btn {
+      flex: 1; min-width: 0; padding: 7px 4px; font-size: 12px; font-weight: 600;
+      background: #0f172a; color: var(--muted); border: 1px solid var(--border); border-radius: 7px;
     }
-    .item.done { background: rgba(22, 163, 74, 0.12); }
-    .item .code { font-family: monospace; font-weight: 600; }
-    .item .name { font-size: 12px; color: var(--muted); }
+    .filter-btn.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+    .filter-btn.active.f-left { background: var(--warn); color: #000; border-color: var(--warn); }
+    .filter-btn.active.f-done { background: var(--ok); color: #fff; border-color: var(--ok); }
+    .filter-btn.active.f-over { background: var(--over); color: #fff; border-color: var(--over); }
+
+    .stats { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); margin: 8px 0 6px; }
+    .list { max-height: 460px; overflow-y: auto; }
+    .item {
+      display: flex; justify-content: space-between; align-items: center; gap: 8px;
+      padding: 8px 6px; border-bottom: 1px solid var(--border); font-size: 13px;
+    }
+    .item.partial { background: rgba(234, 179, 8, 0.12); border-left: 3px solid var(--warn); }
+    .item.done { background: rgba(22, 163, 74, 0.12); border-left: 3px solid var(--ok); }
+    .item.over { background: rgba(249, 115, 22, 0.16); border-left: 3px solid var(--over); }
+    .item-main { flex: 1; min-width: 0; }
+    .meta { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+    .sku { font-family: monospace; font-weight: 700; color: #93c5fd; font-size: 12px; }
+    .code { font-family: monospace; color: var(--muted); font-size: 12px; }
+    .name { font-size: 13px; color: var(--text); margin-top: 2px; word-break: break-word; }
+    .price-tag {
+      display: inline-block; margin-top: 3px; padding: 2px 6px; border-radius: 5px;
+      background: #0f172a; border: 1px solid var(--border); font-size: 12px; font-weight: 700; color: #fde047;
+    }
+    .price-src { font-size: 10px; font-weight: 500; color: var(--muted); margin-left: 3px; }
+    .qty-ctrl { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+    .qty-btn {
+      width: 30px; height: 30px; min-width: 30px; padding: 0; font-size: 16px;
+      border-radius: 6px; background: #334155; color: #fff;
+    }
+    .qty-val {
+      min-width: 52px; text-align: center; padding: 5px 4px; border-radius: 6px;
+      font-size: 13px; font-weight: 700; background: #0f172a; border: 1px solid var(--border); cursor: pointer;
+    }
+    .item.done .qty-val { background: var(--ok); border-color: var(--ok); color: #fff; }
+    .item.over .qty-val { background: var(--over); border-color: var(--over); color: #fff; }
+    .item.partial .qty-val { border-color: var(--warn); color: #fde047; }
     .badge { padding: 3px 8px; border-radius: 99px; font-size: 12px; font-weight: 700; background: #334155; }
-    .item.done .badge { background: var(--ok); color: #fff; }
   </style>
 </head>
 <body>
 
   <h1>
-    <span>Сканер БудХата</span>
+    <span>Приёмка БудХата</span>
     <span id="counterBadge" class="badge">0 / 0</span>
   </h1>
 
   <div class="card">
     <div id="reader"></div>
     <div class="row">
-      <button id="btnStart" onclick="startScanner()">Запустить камеру</button>
+      <button id="btnStart" onclick="startScanner()">Камера</button>
       <button id="btnStop" class="sec" onclick="stopScanner()" style="display:none;">Стоп</button>
+      <button id="btnTorch" class="sec" onclick="toggleTorch()" style="display:none;">Фонарик</button>
     </div>
     <div class="row">
-      <input type="text" id="manualCode" placeholder="Ввести штрихкод вручную..." onkeydown="if(event.key==='Enter') handleManual()">
-      <button class="sec" style="flex:0 0 80px; min-width:80px;" onclick="handleManual()">ОК</button>
+      <input type="text" id="manualCode" placeholder="Ввести штрихкод или SKU..." onkeydown="if(event.key==='Enter') handleManual()">
+      <button class="sec" style="flex:0 0 60px; min-width:60px;" onclick="handleManual()">ОК</button>
     </div>
     <div id="status"></div>
   </div>
@@ -78,29 +133,45 @@
   <div class="card">
     <div class="row" style="margin-top:0;">
       <label class="btn-file">
-        Загрузить CSV/TXT
-        <input type="file" id="fileInput" accept=".csv,.txt">
+        Загрузить XLSX
+        <input type="file" id="fileInput" accept=".xlsx,.xls,.csv">
       </label>
-      <button class="ok" onclick="exportCSV()">Скачать CSV</button>
-      <button class="danger" onclick="clearAll()">Сброс</button>
+      <button class="ok" onclick="exportXLSX()">Скачать XLSX</button>
+      <button class="danger" style="flex:0 0 68px; min-width:68px;" onclick="clearAll()">Сброс</button>
     </div>
-    <div class="stats" style="margin-top:10px;">
-      <span id="statFound">Найдено: 0</span>
-      <span id="statExtra">Не в списке: 0</span>
+    <div class="row">
+      <input type="text" id="searchInput" placeholder="Поиск по названию, SKU, штрихкоду..." oninput="render()">
+    </div>
+
+    <div class="filters">
+      <button class="filter-btn active" id="f-ALL" onclick="setFilter('ALL')">Все</button>
+      <button class="filter-btn f-left" id="f-LEFT" onclick="setFilter('LEFT')">Осталось</button>
+      <button class="filter-btn f-done" id="f-OK" onclick="setFilter('OK')">Готово</button>
+      <button class="filter-btn f-over" id="f-OVER" onclick="setFilter('OVER')">Перебор</button>
+    </div>
+
+    <div class="stats">
+      <span id="statLeft">Осталось: 0</span>
+      <span id="statFound">Готово: 0</span>
+      <span id="statOver">Перебор: 0</span>
+      <span id="statExtra">Нет в файле: 0</span>
     </div>
     <div id="listContainer" class="list"></div>
   </div>
 
   <div class="card" id="extraCard" style="display:none;">
-    <div style="font-size:14px; font-weight:600; margin-bottom:6px; color:#fca5a5;">Не найдены в списке:</div>
-    <div id="extraContainer" class="list" style="max-height:160px;"></div>
+    <div style="font-size:13px; font-weight:700; margin-bottom:6px; color:#fca5a5;">Не найдены в накладной:</div>
+    <div id="extraContainer" class="list" style="max-height:150px;"></div>
   </div>
 
 <script>
-  const STORAGE_KEY = 'budkhata_scan_v1';
-  let items = {};       // barcode -> { code, name, count }
-  let extraItems = {};  // barcode -> { code, count }
+  const STORAGE_KEY = 'budkhata_receive_v2';
+  let rows = [];
+  let extraItems = {};
+  let fileName = 'NEW_GOODS_scanned.xlsx';
+  let currentFilter = 'ALL'; // ALL | LEFT | OK | OVER
   let html5QrCode = null;
+  let torchOn = false;
   let lastScan = { code: '', time: 0 };
 
   function loadState() {
@@ -108,61 +179,140 @@
       const raw = localStorage.getItem(STORAGE_KEY);
       if (raw) {
         const data = JSON.parse(raw);
-        items = data.items || {};
+        rows = data.rows || [];
         extraItems = data.extraItems || {};
+        fileName = data.fileName || 'NEW_GOODS_scanned.xlsx';
       }
     } catch (e) {}
     render();
   }
 
   function saveState() {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ items, extraItems }));
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({ rows, extraItems, fileName }));
+    } catch (e) {
+      showStatus('Внимание: не хватило места в памяти браузера', 'err');
+    }
   }
 
-  function beep(ok) {
+  function setFilter(f) {
+    currentFilter = f;
+    ['ALL', 'LEFT', 'OK', 'OVER'].forEach(id => {
+      const el = document.getElementById('f-' + id);
+      if (el) el.classList.toggle('active', id === f);
+    });
+    render();
+  }
+
+  function beep(type) {
     try {
       const ctx = new (window.AudioContext || window.webkitAudioContext)();
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.connect(gain);
       gain.connect(ctx.destination);
-      osc.frequency.value = ok ? 920 : 240;
-      osc.type = ok ? 'sine' : 'square';
-      gain.gain.value = 0.15;
+      gain.gain.value = 0.14;
+      if (type === 'ok') { osc.frequency.value = 1040; osc.type = 'sine'; }
+      else if (type === 'partial') { osc.frequency.value = 740; osc.type = 'sine'; }
+      else if (type === 'over') { osc.frequency.value = 520; osc.type = 'sawtooth'; }
+      else { osc.frequency.value = 220; osc.type = 'square'; }
       osc.start();
-      osc.stop(ctx.currentTime + (ok ? 0.12 : 0.3));
+      osc.stop(ctx.currentTime + (type === 'err' ? 0.32 : 0.12));
     } catch (e) {}
     if (navigator.vibrate) {
-      navigator.vibrate(ok ? 80 : [150, 80, 150]);
+      if (type === 'err') navigator.vibrate([150, 70, 150]);
+      else if (type === 'over') navigator.vibrate([100, 50, 100]);
+      else navigator.vibrate(60);
     }
   }
 
-  function showStatus(msg, ok) {
+  function showStatus(msg, cls) {
     const el = document.getElementById('status');
     el.textContent = msg;
-    el.className = ok ? 'ok' : 'err';
+    el.className = cls;
+  }
+
+  function pickVal(obj, keys) {
+    for (const k of keys) {
+      if (obj[k] !== undefined && obj[k] !== null && String(obj[k]).trim() !== '') {
+        return obj[k];
+      }
+    }
+    return '';
+  }
+
+  function toNum(v) {
+    if (v === '' || v === null || v === undefined) return 0;
+    const n = parseFloat(String(v).replace(/\s/g, '').replace(',', '.'));
+    return isNaN(n) ? 0 : n;
+  }
+
+  function getRetailPrice(raw) {
+    const np = toNum(raw['NEW_PRICE']);
+    if (np > 0) return { val: np, src: 'NEW' };
+    const cp = toNum(raw['CURRENT_RETAIL_PRICE']);
+    if (cp > 0) return { val: cp, src: 'CUR' };
+    const rp = toNum(raw['RECOM_SELL_PRICE']);
+    if (rp > 0) return { val: rp, src: 'REC' };
+    return { val: 0, src: '' };
+  }
+
+  function findRowIndex(code) {
+    const q = String(code).trim().toLowerCase();
+    return rows.findIndex(r =>
+      (r.barcode && String(r.barcode).trim().toLowerCase() === q) ||
+      (r.sku && String(r.sku).trim().toLowerCase() === q)
+    );
   }
 
   function processCode(rawCode) {
     const code = String(rawCode).trim();
     if (!code) return;
-
     const now = Date.now();
-    if (lastScan.code === code && (now - lastScan.time) < 1500) return;
+    if (lastScan.code === code && (now - lastScan.time) < 1300) return;
     lastScan = { code, time: now };
 
-    if (items[code]) {
-      items[code].count += 1;
-      beep(true);
-      showStatus(`OK: ${code} ${items[code].name ? '— ' + items[code].name : ''} (×${items[code].count})`, true);
+    const idx = findRowIndex(code);
+    if (idx !== -1) {
+      const r = rows[idx];
+      r.fact = Math.round((r.fact + 1) * 1000) / 1000;
+      const pInfo = r.price > 0 ? ` | ${r.price} грн` : '';
+      if (r.plan > 0 && r.fact > r.plan) {
+        beep('over');
+        showStatus(`ПЕРЕБОР: ${r.name || r.sku} (${r.fact} / ${r.plan})${pInfo}`, 'over');
+      } else if (r.plan > 0 && r.fact === r.plan) {
+        beep('ok');
+        showStatus(`ГОТОВО: ${r.name || r.sku} (${r.fact} / ${r.plan})${pInfo}`, 'ok');
+      } else {
+        beep('partial');
+        showStatus(`+1: ${r.name || r.sku} (${r.fact} / ${r.plan || '?'})${pInfo}`, 'warn');
+      }
     } else {
       if (!extraItems[code]) extraItems[code] = { code, count: 0 };
       extraItems[code].count += 1;
-      beep(false);
-      showStatus(`НЕТ В СПИСКЕ: ${code} (×${extraItems[code].count})`, false);
+      beep('err');
+      showStatus(`НЕТ В ФАЙЛЕ: ${code} (×${extraItems[code].count})`, 'err');
     }
     saveState();
     render();
+  }
+
+  function changeQty(idx, delta) {
+    rows[idx].fact = Math.max(0, Math.round((rows[idx].fact + delta) * 1000) / 1000);
+    saveState();
+    render();
+  }
+
+  function editQty(idx) {
+    const r = rows[idx];
+    const ans = prompt(`Факт для:\n${r.name || r.sku}\n(План: ${r.plan})`, String(r.fact));
+    if (ans === null) return;
+    const val = toNum(ans);
+    if (val >= 0) {
+      r.fact = val;
+      saveState();
+      render();
+    }
   }
 
   function handleManual() {
@@ -179,11 +329,16 @@
 
     html5QrCode.start(
       { facingMode: 'environment' },
-      { fps: 10, qrbox: { width: 260, height: 140 } },
+      { fps: 10, qrbox: { width: 240, height: 90 } },
       (decodedText) => processCode(decodedText),
       () => {}
-    ).catch(err => {
-      showStatus('Ошибка камеры: ' + err, false);
+    ).then(() => {
+      try {
+        const caps = html5QrCode.getRunningTrackCapabilities();
+        if (caps && caps.torch) document.getElementById('btnTorch').style.display = 'block';
+      } catch (e) {}
+    }).catch(err => {
+      showStatus('Ошибка камеры: ' + err, 'err');
       document.getElementById('btnStart').style.display = 'block';
       document.getElementById('btnStop').style.display = 'none';
     });
@@ -192,60 +347,102 @@
   function stopScanner() {
     if (html5QrCode && html5QrCode.isScanning) {
       html5QrCode.stop().then(() => {
+        torchOn = false;
+        document.getElementById('btnTorch').className = 'sec';
+        document.getElementById('btnTorch').style.display = 'none';
         document.getElementById('btnStart').style.display = 'block';
         document.getElementById('btnStop').style.display = 'none';
       });
     }
   }
 
+  function toggleTorch() {
+    if (!html5QrCode || !html5QrCode.isScanning) return;
+    torchOn = !torchOn;
+    html5QrCode.applyVideoConstraints({ advanced: [{ torch: torchOn }] })
+      .then(() => {
+        document.getElementById('btnTorch').className = torchOn ? 'torch-on' : 'sec';
+      })
+      .catch(() => { torchOn = false; });
+  }
+
   document.getElementById('fileInput').addEventListener('change', (e) => {
     const file = e.target.files[0];
     if (!file) return;
+    fileName = file.name.replace(/\.(xlsx|xls|csv)$/i, '') + '_scanned.xlsx';
     const reader = new FileReader();
     reader.onload = (ev) => {
-      const text = ev.target.result;
-      const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
-      const newItems = {};
-      lines.forEach((line, idx) => {
-        const parts = line.split(/[;\t,]/);
-        const code = parts[0].replace(/^["']|["']$/g, '').trim();
-        const name = (parts[1] || '').replace(/^["']|["']$/g, '').trim();
-        if (!code) return;
-        // Пропускаем заголовок, если первая строка — текст вроде BARCODE
-        if (idx === 0 && /^(barcode|штрихкод|код)/i.test(code)) return;
-        newItems[code] = { code, name, count: 0 };
+      const data = new Uint8Array(ev.target.result);
+      const wb = XLSX.read(data, { type: 'array' });
+      const sheet = wb.Sheets[wb.SheetNames[0]];
+      const json = XLSX.utils.sheet_to_json(sheet, { defval: '' });
+      if (!json.length) {
+        showStatus('Файл пустой', 'err');
+        return;
+      }
+      rows = json.map(raw => {
+        const barcode = String(pickVal(raw, ['BARCODE', 'Штрихкод', 'EAN'])).trim();
+        const sku = String(pickVal(raw, ['SKU', 'Артикул', 'CODE'])).trim();
+        const name = String(pickVal(raw, ['NAME', 'Наименование', 'PRODUCT_NAME', 'Товар'])).trim();
+        const plan = toNum(pickVal(raw, ['QTY', 'QUANTITY', 'Количество', 'PLAN_QTY']));
+        const fact = toNum(pickVal(raw, ['FACT_QTY', 'RECEIVED_QTY']));
+        const priceObj = getRetailPrice(raw);
+        return {
+          raw,
+          barcode,
+          sku,
+          name,
+          plan,
+          fact,
+          price: priceObj.val,
+          priceSrc: priceObj.src
+        };
       });
-      items = newItems;
       extraItems = {};
       saveState();
       render();
-      showStatus(`Загружено позиций: ${Object.keys(items).length}`, true);
+      showStatus(`Загружено строк: ${rows.length}`, 'ok');
     };
-    reader.readAsText(file, 'utf-8');
+    reader.readAsArrayBuffer(file);
     e.target.value = '';
   });
 
-  function exportCSV() {
-    let csv = 'BARCODE;NAME;STATUS;SCAN_COUNT\n';
-    Object.values(items).forEach(it => {
-      const status = it.count > 0 ? 'OK' : 'MISSING';
-      csv += `${it.code};${it.name.replace(/;/g, ' ')};${status};${it.count}\n`;
+  function getRowStatus(r) {
+    if (r.fact === 0) return 'PENDING';
+    if (r.plan > 0 && r.fact > r.plan) return 'OVER';
+    if (r.plan > 0 && r.fact === r.plan) return 'OK';
+    return 'PARTIAL';
+  }
+
+  function exportXLSX() {
+    if (!rows.length) {
+      showStatus('Нечего выгружать', 'err');
+      return;
+    }
+    const outRows = rows.map(r => {
+      const obj = { ...r.raw };
+      obj['FACT_QTY'] = r.fact;
+      obj['SCAN_STATUS'] = getRowStatus(r);
+      return obj;
     });
-    Object.values(extraItems).forEach(ex => {
-      csv += `${ex.code};;NOT_IN_LIST;${ex.count}\n`;
-    });
-    const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `scan_result_${new Date().toISOString().slice(0,10)}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+    const wb = XLSX.utils.book_new();
+    const ws = XLSX.utils.json_to_sheet(outRows);
+    XLSX.utils.book_append_sheet(wb, ws, 'NEW_GOODS');
+
+    const extraArr = Object.values(extraItems);
+    if (extraArr.length > 0) {
+      const wsExtra = XLSX.utils.json_to_sheet(extraArr.map(x => ({
+        BARCODE: x.code,
+        SCAN_COUNT: x.count
+      })));
+      XLSX.utils.book_append_sheet(wb, wsExtra, 'NOT_IN_LIST');
+    }
+    XLSX.writeFile(wb, fileName);
   }
 
   function clearAll() {
-    if (!confirm('Очистить весь список и отметки?')) return;
-    items = {};
+    if (!confirm('Очистить текущий список приёмки и память?')) return;
+    rows = [];
     extraItems = {};
     localStorage.removeItem(STORAGE_KEY);
     document.getElementById('status').style.display = 'none';
@@ -253,29 +450,71 @@
   }
 
   function render() {
-    const arr = Object.values(items);
-    const doneCount = arr.filter(i => i.count > 0).length;
-    const extraArr = Object.values(extraItems);
+    const q = document.getElementById('searchInput').value.trim().toLowerCase();
+    let okCount = 0, leftCount = 0, overCount = 0;
+    rows.forEach(r => {
+      const st = getRowStatus(r);
+      if (st === 'OK') okCount++;
+      else if (st === 'OVER') overCount++;
+      else leftCount++;
+    });
 
-    document.getElementById('counterBadge').textContent = `${doneCount} / ${arr.length}`;
-    document.getElementById('statFound').textContent = `Найдено: ${doneCount} из ${arr.length}`;
-    document.getElementById('statExtra').textContent = `Не в списке: ${extraArr.length}`;
+    const extraArr = Object.values(extraItems);
+    document.getElementById('counterBadge').textContent = `${okCount} / ${rows.length}`;
+    document.getElementById('statLeft').textContent = `Осталось: ${leftCount}`;
+    document.getElementById('statFound').textContent = `Готово: ${okCount}`;
+    document.getElementById('statOver').textContent = `Перебор: ${overCount}`;
+    document.getElementById('statExtra').textContent = `Нет в файле: ${extraArr.length}`;
 
     const listEl = document.getElementById('listContainer');
-    if (arr.length === 0) {
-      listEl.innerHTML = '<div style="color:#94a3b8;font-size:13px;padding:12px 0;text-align:center;">Загрузи .csv или .txt со штрихкодами</div>';
+    if (!rows.length) {
+      listEl.innerHTML = '<div style="color:#94a3b8;font-size:13px;padding:14px 0;text-align:center;">Загрузи NEW_GOODS.xlsx</div>';
     } else {
-      // Неотсканированные сверху, отсканированные снизу
-      arr.sort((a, b) => (a.count > 0) - (b.count > 0));
-      listEl.innerHTML = arr.map(it => `
-        <div class="item ${it.count > 0 ? 'done' : ''}">
-          <div>
-            <div class="code">${it.code}</div>
-            ${it.name ? `<div class="name">${it.name}</div>` : ''}
-          </div>
-          <span class="badge">${it.count > 0 ? '✓ ' + it.count : '—'}</span>
-        </div>
-      `).join('');
+      const indexed = rows.map((r, i) => ({ r, i }));
+      let filtered = indexed.filter(({ r }) => {
+        const st = getRowStatus(r);
+        if (currentFilter === 'LEFT' && (st === 'OK' || st === 'OVER')) return false;
+        if (currentFilter === 'OK' && st !== 'OK') return false;
+        if (currentFilter === 'OVER' && st !== 'OVER') return false;
+        if (q) {
+          return r.name.toLowerCase().includes(q) ||
+                 r.sku.toLowerCase().includes(q) ||
+                 r.barcode.toLowerCase().includes(q);
+        }
+        return true;
+      });
+
+      const rank = { OVER: 0, PARTIAL: 1, PENDING: 2, OK: 3 };
+      filtered.sort((a, b) => rank[getRowStatus(a.r)] - rank[getRowStatus(b.r)]);
+
+      if (!filtered.length) {
+        listEl.innerHTML = '<div style="color:#94a3b8;font-size:13px;padding:14px 0;text-align:center;">Нет позиций по выбранному фильтру</div>';
+      } else {
+        listEl.innerHTML = filtered.map(({ r, i }) => {
+          const st = getRowStatus(r);
+          const cls = st === 'OK' ? 'done' : st === 'OVER' ? 'over' : st === 'PARTIAL' ? 'partial' : '';
+          const priceHtml = r.price > 0
+            ? `<div class="price-tag">${r.price} грн <span class="price-src">${r.priceSrc}</span></div>`
+            : '';
+          return `
+            <div class="item ${cls}">
+              <div class="item-main">
+                <div class="meta">
+                  ${r.sku ? `<span class="sku">${r.sku}</span>` : ''}
+                  ${r.barcode ? `<span class="code">${r.barcode}</span>` : ''}
+                </div>
+                <div class="name">${r.name || '—'}</div>
+                ${priceHtml}
+              </div>
+              <div class="qty-ctrl">
+                <button class="qty-btn" onclick="changeQty(${i}, -1)">−</button>
+                <div class="qty-val" onclick="editQty(${i})">${r.fact}/${r.plan || '?'}</div>
+                <button class="qty-btn" onclick="changeQty(${i}, 1)">+</button>
+              </div>
+            </div>
+          `;
+        }).join('');
+      }
     }
 
     const extraCard = document.getElementById('extraCard');
@@ -284,7 +523,7 @@
       extraCard.style.display = 'block';
       extraEl.innerHTML = extraArr.map(ex => `
         <div class="item">
-          <div class="code">${ex.code}</div>
+          <div class="code" style="color:#fff;">${ex.code}</div>
           <span class="badge" style="background:#dc2626;color:#fff;">×${ex.count}</span>
         </div>
       `).join('');
