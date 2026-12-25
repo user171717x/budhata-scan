@@ -107,6 +107,25 @@
     .item.over .qty-val { background: var(--over); border-color: var(--over); color: #fff; }
     .item.partial .qty-val { border-color: var(--warn); color: #fde047; }
     .badge { padding: 3px 8px; border-radius: 99px; font-size: 12px; font-weight: 700; background: #334155; }
+
+    /* Своя модалка ввода количества и подтверждения (не вешает камеру на iOS) */
+    .modal-backdrop {
+      position: fixed; inset: 0; background: rgba(0, 0, 0, 0.72);
+      display: none; align-items: center; justify-content: center;
+      padding: 16px; z-index: 9999;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal-box {
+      width: 100%; max-width: 340px; background: var(--card);
+      border: 1px solid var(--border); border-radius: 12px; padding: 14px;
+    }
+    .modal-title { font-size: 14px; font-weight: 700; margin-bottom: 4px; }
+    .modal-sub { font-size: 12px; color: var(--muted); margin-bottom: 10px; }
+    .modal-box input {
+      width: 100%; padding: 10px 12px; border-radius: 8px; font-size: 20px;
+      font-weight: 700; text-align: center; background: #0f172a;
+      color: var(--text); border: 1px solid var(--accent); margin-bottom: 10px;
+    }
   </style>
 </head>
 <body>
@@ -137,7 +156,7 @@
         <input type="file" id="fileInput" accept=".xlsx,.xls,.csv">
       </label>
       <button class="ok" onclick="exportXLSX()">Скачать XLSX</button>
-      <button class="danger" style="flex:0 0 68px; min-width:68px;" onclick="clearAll()">Сброс</button>
+      <button class="danger" style="flex:0 0 68px; min-width:68px;" onclick="openClearModal()">Сброс</button>
     </div>
     <div class="row">
       <input type="text" id="searchInput" placeholder="Поиск по названию, SKU, штрихкоду..." oninput="render()">
@@ -164,6 +183,31 @@
     <div id="extraContainer" class="list" style="max-height:150px;"></div>
   </div>
 
+  <!-- Модалка ввода количества -->
+  <div class="modal-backdrop" id="qtyModal" onclick="if(event.target===this) closeQtyModal()">
+    <div class="modal-box">
+      <div class="modal-title" id="qtyModalTitle">Факт</div>
+      <div class="modal-sub" id="qtyModalSub"></div>
+      <input type="text" id="qtyModalInput" inputmode="decimal" onkeydown="if(event.key==='Enter') saveQtyModal()">
+      <div class="row" style="margin-top:0;">
+        <button class="sec" onclick="closeQtyModal()">Отмена</button>
+        <button class="ok" onclick="saveQtyModal()">ОК</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Модалка подтверждения сброса -->
+  <div class="modal-backdrop" id="clearModal" onclick="if(event.target===this) closeClearModal()">
+    <div class="modal-box">
+      <div class="modal-title">Очистить список приёмки?</div>
+      <div class="modal-sub">Текущий прогресс и данные в памяти браузера будут удалены.</div>
+      <div class="row" style="margin-top:0;">
+        <button class="sec" onclick="closeClearModal()">Отмена</button>
+        <button class="danger" onclick="confirmClearAll()">Очистить</button>
+      </div>
+    </div>
+  </div>
+
 <script>
   const STORAGE_KEY = 'budkhata_receive_v3';
   let metaRows = [];    // строки шапки до заголовков (DOC_DATE, SUPPLIER_CODE и т.д.)
@@ -175,6 +219,7 @@
   let html5QrCode = null;
   let torchOn = false;
   let lastScan = { code: '', time: 0 };
+  let editingIdx = -1;
 
   function loadState() {
     try {
@@ -308,15 +353,49 @@
   }
 
   function editQty(idx) {
+    editingIdx = idx;
     const r = rows[idx];
-    const ans = prompt(`Факт для:\n${r.name || r.sku}\n(План: ${r.plan})`, String(r.fact));
-    if (ans === null) return;
-    const val = toNum(ans);
+    document.getElementById('qtyModalTitle').textContent = r.name || r.sku || 'Количество';
+    document.getElementById('qtyModalSub').textContent = `План: ${r.plan || '?'}` + (r.sku ? ` • ${r.sku}` : '');
+    const inp = document.getElementById('qtyModalInput');
+    inp.value = String(r.fact);
+    document.getElementById('qtyModal').classList.add('open');
+    setTimeout(() => { inp.focus(); inp.select(); }, 50);
+  }
+
+  function closeQtyModal() {
+    document.getElementById('qtyModal').classList.remove('open');
+    editingIdx = -1;
+  }
+
+  function saveQtyModal() {
+    if (editingIdx === -1) return;
+    const val = toNum(document.getElementById('qtyModalInput').value);
     if (val >= 0) {
-      r.fact = val;
+      rows[editingIdx].fact = val;
       saveState();
       render();
     }
+    closeQtyModal();
+  }
+
+  function openClearModal() {
+    document.getElementById('clearModal').classList.add('open');
+  }
+
+  function closeClearModal() {
+    document.getElementById('clearModal').classList.remove('open');
+  }
+
+  function confirmClearAll() {
+    metaRows = [];
+    headerRow = [];
+    rows = [];
+    extraItems = {};
+    localStorage.removeItem(STORAGE_KEY);
+    document.getElementById('status').style.display = 'none';
+    closeClearModal();
+    render();
   }
 
   function handleManual() {
@@ -475,17 +554,6 @@
       XLSX.utils.book_append_sheet(wb, wsExtra, 'NOT_IN_LIST');
     }
     XLSX.writeFile(wb, fileName);
-  }
-
-  function clearAll() {
-    if (!confirm('Очистить текущий список приёмки и память?')) return;
-    metaRows = [];
-    headerRow = [];
-    rows = [];
-    extraItems = {};
-    localStorage.removeItem(STORAGE_KEY);
-    document.getElementById('status').style.display = 'none';
-    render();
   }
 
   function render() {
